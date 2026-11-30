@@ -252,7 +252,7 @@ function render() {
       <button class="x" data-a="del" title="حذف">✖</button></div>`;
     if (mand && !e.guest) h += `<div class="st"><button class="pres${e.st === "pres" ? " on" : ""}" data-a="pres">حاضر</button>
       <button class="leave${e.st === "leave" ? " on" : ""}" data-a="leave">مرخصی</button></div>`;
-    if (!e.guest && e.st === "pres") h += `<div class="st"><button class="late${isLateEntry(e, start, end) ? " on" : ""}" data-a="late"${state.autoLate ? " disabled" : ""}>${state.autoLate ? "تأخیر خودکار" : "ثبت تأخیر دستی"}</button></div>`;
+    if (!state.autoLate && !e.guest && e.st === "pres") h += `<div class="st"><button class="late${isLateEntry(e, start, end) ? " on" : ""}" data-a="late">ثبت تأخیر دستی</button></div>`;
     let tools = "";
     if (!leave) {
       const free = e.guest || LEADERS.includes(e.name);     // guests and commanders: times optional
