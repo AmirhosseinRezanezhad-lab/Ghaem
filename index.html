@@ -28,7 +28,8 @@
   label { display:block; font-size:14px; color:var(--mut); margin-top:6px; }
   input, select { width:100%; font:inherit; padding:7px 10px; border:1px solid var(--bd); border-radius:8px; background:#fff; color:var(--tx); }
   .row { display:flex; gap:8px; } .row > * { flex:1; min-width:0; }
-  .seg { display:flex; gap:6px; margin-top:4px; } .seg button { flex:1; }
+  .seg { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin-top:4px; }
+  .seg button { min-width:0; overflow-wrap:anywhere; }
   button { font:inherit; border:1px solid var(--bd); background:#fff; border-radius:8px; padding:7px; cursor:pointer; color:var(--tx); }
   button.on { background:var(--pri); color:#fff; border-color:var(--pri); }
   .btn { background:var(--pri); color:#fff; border:none; font-weight:700; padding:11px; width:100%; margin-top:8px; }
@@ -36,6 +37,7 @@
   .counts { font-size:14px; color:var(--mut); }
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; }
   .chips button { padding:4px 12px; border-radius:16px; font-size:15px; }
+  #circleChips button { max-width:100%; overflow-wrap:anywhere; }
   .hidden { display:none !important; }
 
   /* search */
@@ -112,11 +114,10 @@
       <div><label>ساعت شروع</label><input id="pStart" type="time" value="20:00"></div>
       <div><label>ساعت پایان</label><input id="pEnd" type="time" value="22:00"></div>
     </div>
-    <div class="row">
-      <div><label>نوع برنامه</label>
-        <div class="seg" id="pType"><button data-v="m" class="on">اجباری</button><button data-v="o">اختیاری</button><button data-v="x">ترکیبی</button></div></div>
-      <div><label>حلقه مخاطب</label><div class="chips" id="circleChips"></div></div>
-    </div>
+    <label>نوع برنامه</label>
+    <div class="seg" id="pType"><button data-v="m" class="on">اجباری</button><button data-v="o">اختیاری</button><button data-v="x">ترکیبی</button></div>
+    <label>حلقه مخاطب</label>
+    <div class="chips" id="circleChips"></div>
     <label>توضیحات (اختیاری)</label><input id="pDesc">
     <label class="toggle"><input id="autoLate" type="checkbox" checked> ثبت خودکار تأخیر (بیش از ۱۰ دقیقه)</label>
   </div>
@@ -255,26 +256,32 @@ function add(p) {
   render(); $("search").focus();
 }
 
+function entryRequiresAttendance(entry) {
+  if (entry.guest) return entry.obligation === "m";
+  return state.type === "m" || (state.type === "x" && entry.obligation === "m");
+}
+
 function render() {
-  const start = $("pStart").value, end = $("pEnd").value, mand = state.type !== "o";
+  const start = $("pStart").value, end = $("pEnd").value;
   const box = $("entries"); box.innerHTML = "";
   state.entries.forEach((e, i) => {
     const d = document.createElement("div");
-    const entryMand = state.type === "m" || (state.type === "x" && e.obligation === "m");
+    const entryMand = entryRequiresAttendance(e);
+    const st = entryMand ? e.st : "pres";
     const leave = entryMand && e.st === "leave";
     d.className = "ent" + (e.guest ? " guest" : "") + (leave ? " leave" : "") + (e.fresh ? " fresh" : "");
     e.fresh = false;
     const tag = e.guest ? "مهمان" : circName(e.c, e.name).replace("حلقه ", "") + (e.kind && e.kind !== "رسمی" ? " · " + e.kind : "");
     let h = `<div class="ehead"><b>${esc(e.name)}</b><span class="tag"${e.guest ? ' style="color:var(--guest)"' : ""}>${esc(tag)}</span>
       <button class="x" data-a="del" title="حذف">✖</button></div>`;
-    if (state.type === "x" && !e.guest) h += `<div class="st"><button class="${entryMand ? "on" : ""}" data-a="mandatory">اجباری</button><button class="${!entryMand ? "on" : ""}" data-a="optional">اختیاری</button></div>`;
-    if (entryMand && !e.guest) h += `<div class="st"><button class="pres${e.st === "pres" ? " on" : ""}" data-a="pres">حاضر</button>
+    if (state.type === "x" || e.guest) h += `<div class="st"><button class="${entryMand ? "on" : ""}" data-a="mandatory">اجباری</button><button class="${!entryMand ? "on" : ""}" data-a="optional">اختیاری</button></div>`;
+    if (entryMand) h += `<div class="st"><button class="pres${e.st === "pres" ? " on" : ""}" data-a="pres">حاضر</button>
       <button class="leave${e.st === "leave" ? " on" : ""}" data-a="leave">مرخصی</button>
       <button class="leave${e.st === "abs" ? " on" : ""}" data-a="abs">غایب</button></div>`;
     if (!state.autoLate && !e.guest && e.st === "pres") h += `<div class="st"><button class="late${isLateEntry(e, start, end) ? " on" : ""}" data-a="late">ثبت تأخیر دستی</button></div>`;
     let tools = "";
-    if (!leave && e.st !== "abs") {
-      const free = e.guest || LEADERS.includes(e.name);     // guests and commanders: times optional
+    if (!leave && st !== "abs") {
+      const free = (e.guest && !entryMand) || LEADERS.includes(e.name);
       const f = times(e, start, end);                        // with the automatic times filled in
       const aIn = free && !e.tin && !!f.tin, a1 = !e.tout && !!f.tout, aIn2 = !e.tin2 && !!f.tin2, a2 = !e.tout2 && !!f.tout2;
       const tip = ' title="خروج ثبت نشده؛ ساعت پایان برنامه حساب می‌شود"', tipIn = ' title="ورود ثبت نشده؛ خودکار حساب می‌شود"';
@@ -318,7 +325,7 @@ function render() {
   $("absSum").textContent = "غایبین (" + fa(abs.length) + ")";
   $("absList").textContent = abs.map((m) => m[0]).join("، ") || "—";
   const c = counts();
-  $("counts").textContent = `حاضر ${fa(c.pres)}` + (mand ? ` · مرخصی ${fa(c.leave)} · غایب ${fa(c.abs)}` : "") + ` · مهمان ${fa(c.guest)}`;
+  $("counts").textContent = `حاضر ${fa(c.pres)}` + (c.showAbsence ? ` · مرخصی ${fa(c.leave)} · غایب ${fa(c.abs)}` : "") + ` · مهمان ${fa(c.guest)}`;
 }
 function absentMembers() {
   if (state.type !== "m") return [];
@@ -338,7 +345,13 @@ function rowsForOutput() {
     rows.push({ n: e.name, c: e.c, kind: e.kind, st: e.st, obligation: state.type === "x" ? (e.obligation === "m" ? "اجباری" : "اختیاری") : (mand ? "اجباری" : "اختیاری"), note: e.note || "", late: e.st === "pres" && isLateEntry(e, start, end), ...tm });
   });
   absentMembers().forEach(([n, c, kind]) => rows.push({ n, c, kind, st: "abs", note: "", tin: "", tout: "", tin2: "", tout2: "" }));
-  const guests = state.entries.filter((e) => e.guest).reverse().map((e) => ({ n: e.name, c: -1, kind: "مهمان", st: "pres", note: e.note || "", late: false, ...times(e, start, end) }));
+  const guests = state.entries.filter((e) => e.guest).reverse().map((e) => {
+    const required = entryRequiresAttendance(e);
+    const status = required ? e.st : "pres";
+    const tm = status === "pres" ? times(e, start, end) : { tin: "", tout: "", tin2: "", tout2: "" };
+    return { n: e.name, c: -1, kind: "مهمان", st: status, required,
+      obligation: required ? "اجباری" : "اختیاری", note: e.note || "", late: false, ...tm };
+  });
   return { rows, guests };
 }
 // an entry time with no exit: the exit is the end of the program (when the entry is before it)
@@ -350,7 +363,7 @@ function autoOut(tin, end) {   // the end comes after the entry, counting forwar
 // missing times (same rules as the Excel file): members: empty = program time; only an exit -> entry = start;
 // second exit with no entry -> second entry = first exit (if after the start); an entry with no exit -> exit = end
 function times(e, start, end) {
-  const free = e.guest || LEADERS.includes(e.name);
+  const free = (e.guest && !entryRequiresAttendance(e)) || LEADERS.includes(e.name);
   let tin = e.tin || (free ? "" : start), tout = e.tout || (free ? "" : end);
   let tin2 = e.two ? e.tin2 || "" : "", tout2 = e.two ? e.tout2 || "" : "";
   if (!tin && tout) tin = start;
@@ -366,21 +379,25 @@ function isLateEntry(e, start, end) {
   return mins(tin) > mins(start) + 10;
 }
 function counts() {
-  const { rows, guests } = rowsForOutput(), c = { pres: 0, leave: 0, abs: 0, guest: guests.length, late: 0 };
-  rows.forEach((r) => { c[r.st]++; if (r.late) c.late++; }); return c;
+  const { rows, guests } = rowsForOutput();
+  const c = { pres: 0, leave: 0, abs: 0, guest: 0, late: 0,
+    showAbsence: state.type !== "o" || guests.some((guest) => guest.required) };
+  rows.forEach((r) => { c[r.st]++; if (r.late) c.late++; });
+  guests.forEach((r) => { if (r.st === "pres") c.guest++; else c[r.st]++; });
+  return c;
 }
 
 // CSV in exactly the bot's format, so Excel's «ورود از بله» imports it with the preview
 const CSV_HEADER = ["id", "program", "unit", "date", "start", "end", "ptype", "circle", "desc",
-  "name", "pcircle", "mtype", "status", "in1", "out1", "in2", "out2", "note", "saved_at", "auto_late", "late", "obligation"];
+  "name", "pcircle", "mtype", "status", "in1", "out1", "in2", "out2", "note", "saved_at", "auto_late", "late", "obligation", "guest_required"];
 function csvText() {
   const { rows, guests } = rowsForOutput(), now = new Date(Date.now() + 210 * 60 * 1000), p2 = (v) => String(v).padStart(2, "0");
   const saved = `${now.getUTCFullYear()}-${p2(now.getUTCMonth() + 1)}-${p2(now.getUTCDate())} ${p2(now.getUTCHours())}:${p2(now.getUTCMinutes())}:${p2(now.getUTCSeconds())}`;
   const head = [state.id, $("pName").value.trim(), $("pUnit").value, en($("pDate").value.trim()), $("pStart").value, $("pEnd").value,
     state.type === "m" ? "اجباری" : state.type === "x" ? "ترکیبی" : "اختیاری", circleText(), $("pDesc").value.trim()];
   const all = rows.concat(guests).map((r) => head.concat([r.n, r.kind === "مهمان" ? "" : circName(r.c, r.n), r.kind, STATUS[r.st], r.tin, r.tout, r.tin2, r.tout2, r.note, saved,
-    state.autoLate === false ? "خیر" : "بله", r.late ? "بله" : "", r.obligation || (state.type === "m" ? "اجباری" : "اختیاری")]));
-  if (!all.length) all.push(head.concat(["", "", "", "", "", "", "", "", "", saved, state.autoLate === false ? "خیر" : "بله", "", ""]));
+    state.autoLate === false ? "خیر" : "بله", r.late ? "بله" : "", r.obligation || (state.type === "m" ? "اجباری" : "اختیاری"), r.required ? "بله" : ""]));
+  if (!all.length) all.push(head.concat(["", "", "", "", "", "", "", "", "", saved, state.autoLate === false ? "خیر" : "بله", "", "", ""]));
   const q = (v) => /[",\n\r]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
   return [CSV_HEADER].concat(all).map((r) => r.map(q).join(",")).join("\r\n") + "\r\n";
 }
@@ -438,7 +455,7 @@ function showHome() {
   }
   if (!items.length && !au) box.innerHTML = '<p class="counts">برنامه‌ای روی این گوشی نیست. اگر قبلاً برنامه داشتید، از «📥 برنامه‌های ارسال‌شده به ربات» (پایین) برگردانید.</p>';
   items.forEach(([id, d]) => {
-    const st = d.state, f = d.form, n = st.entries.filter((e) => !e.guest && e.st === "pres").length + st.entries.filter((e) => e.guest).length;
+    const st = d.state, f = d.form, n = st.entries.filter((e) => e.st === "pres").length;
     const el = document.createElement("div");
     el.className = "prog" + (d.final ? "" : " draft");
     el.innerHTML = `<span>${d.final ? "✅" : "📝"}</span><div class="pi"><div class="pt">${esc(f[0] || "بدون نام")}</div>
@@ -487,14 +504,16 @@ function fromSent(p) {
     const wasLate = row[9] === "بله";
     if (!n) return;
     const guest = mt === "مهمان";
+    const requiredGuest = guest && row[11] === "بله";
     const m = MEMBERS.find((x) => x[0] === n);
     if (!guest) known.push([n, m ? m[1] : CIRCLES.indexOf(pc), mt || (m ? m[2] : "")]);
     if (!guest && status === "غایب" && st.type === "m") return;
     const e = { name: n, guest, kind: guest ? "مهمان" : (mt || (m ? m[2] : "")), c: guest ? -1 : (m ? m[1] : CIRCLES.indexOf(pc)),
-      st: !guest && status === "غایب" ? "abs" : !guest && status === "مرخصی" ? "leave" : "pres", obligation: row[10] === "اجباری" ? "m" : "o",
+      st: status === "غایب" ? "abs" : status === "مرخصی" ? "leave" : "pres",
+      obligation: (guest ? requiredGuest : row[10] === "اجباری") ? "m" : "o",
       tin: i1 || "", tout: o1 || "", two: !!(i2 || o2), tin2: i2 || "", tout2: o2 || "", note: note || "",
       late: st.autoLate ? false : wasLate };
-    if (!guest && !LEADERS.includes(n)) { if (e.tin === p.start) e.tin = ""; if (e.tout === p.end) e.tout = ""; }   // = program time
+    if ((!guest || requiredGuest) && !LEADERS.includes(n)) { if (e.tin === p.start) e.tin = ""; if (e.tout === p.end) e.tout = ""; }
     (guest ? gst : mem).push(e);
   });
   st.entries = mem.concat(gst.reverse());   // the CSV lists guests in reverse order
@@ -544,7 +563,7 @@ $("final").onclick = async () => {
   if (!selUnits().length) { toast("واحد برگزارکننده را انتخاب کنید"); return; }
   if (!/^\d{4}\/\d{1,2}\/\d{1,2}$/.test(en($("pDate").value.trim()))) { toast("تاریخ را به شکل ۱۴۰۵/۰۸/۲۶ بنویسید"); $("pDate").focus(); return; }
   const c = counts();
-  if (!FROM_LINK && !confirm(`ثبت نهایی «${$("pName").value.trim()}»؟\nحاضر ${fa(c.pres)}` + (state.type !== "o" ? ` · مرخصی ${fa(c.leave)} · غایب ${fa(c.abs)}` : "") + ` · مهمان ${fa(c.guest)}`)) return;
+  if (!FROM_LINK && !confirm(`ثبت نهایی «${$("pName").value.trim()}»؟\nحاضر ${fa(c.pres)}` + (c.showAbsence ? ` · مرخصی ${fa(c.leave)} · غایب ${fa(c.abs)}` : "") + ` · مهمان ${fa(c.guest)}`)) return;
   if (!FROM_LINK) { try { storeCurrent(true); } catch (e) {} }
   $("final").disabled = true; $("final").textContent = "⏳ در حال ساخت عکس…";
   try { pics = await makeImages(); } catch (e) { log("image FAILED: " + e); toast("ساخت عکس انجام نشد: " + e.message); }
@@ -611,9 +630,8 @@ async function makeImages() {
   await loadAssets();
   const mand = state.type !== "o", start = $("pStart").value, end = $("pEnd").value;
   const { rows, guests } = rowsForOutput();
-  const cnt = { pres: 0, leave: 0, abs: 0, late: 0 }, groups = new Map();
+  const cnt = counts(), groups = new Map();
   rows.forEach((r) => {
-    cnt[r.st]++; if (r.late) cnt.late++;
     const g = LEADERS.includes(r.n) ? -100 : r.c;     // commanders (no circle) head the list
     if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r);
   });
@@ -661,8 +679,8 @@ async function makeImages() {
 
   const badges = [["حاضر", cnt.pres, "#e2f0d9", "#007832"]];
   if (cnt.late) badges.push(["تأخیر", cnt.late, "#fbe5d6", "#c85f00"]);
-  if (mand) badges.push(["مرخصی", cnt.leave, "#fff2cc", "#966e00"], ["غایب", cnt.abs, "#f8d7da", "#be1e2d"]);
-  badges.push(["مهمان", guests.length, "#ddebf7", "#2850a0"]);
+  if (cnt.showAbsence) badges.push(["مرخصی", cnt.leave, "#fff2cc", "#966e00"], ["غایب", cnt.abs, "#f8d7da", "#be1e2d"]);
+  badges.push(["مهمان", cnt.guest, "#ddebf7", "#2850a0"]);
   x.font = F(28, true);
   const bw = badges.map(([t, n]) => x.measureText(t + ": " + fa(n)).width + 44 * S), BG = 14 * S, BH = 46 * S;
   let bx = PW / 2 + (bw.reduce((a, b) => a + b, 0) + BG * (badges.length - 1)) / 2;
@@ -721,11 +739,21 @@ async function makeImages() {
   });
   if (guests.length) {
     const g2 = guests.some((r) => r.tin2 || r.tout2);
-    const cols = [["ردیف", 0.07], ["نام و نام خانوادگی", null], ["ورود", 0.12], ["خروج", 0.12]];
-    if (g2) cols.push(["نوبت دوم", 0.19]);
-    if (anyNote) cols.push(["توضیحات", 0.3]);
-    table("مهمانان", cols, guests.map((r, i) => ({ cells: [{ t: fa(i + 1) }, { t: r.n }, { t: fa(r.tin) }, { t: fa(r.tout) }]
-      .concat(g2 ? [{ t: shift2(r) }] : []).concat(anyNote ? [{ t: r.note || "", note: true }] : []) })));
+    const showObligation = guests.some((r) => r.required);
+    const guestNotes = guests.some((r) => r.note);
+    const cols = [["ردیف", 0.05], ["نام و نام خانوادگی", null]];
+    if (showObligation) cols.push(["نوع حضور", 0.1], ["وضعیت", 0.09]);
+    cols.push(["ورود", 0.09], ["خروج", 0.09]);
+    if (g2) cols.push(["نوبت دوم", 0.16]);
+    if (guestNotes) cols.push(["توضیحات", 0.17]);
+    table("مهمانان", cols, guests.map((r, i) => {
+      const cells = [{ t: fa(i + 1) }, { t: r.n }];
+      if (showObligation) cells.push({ t: r.obligation }, { t: ST[r.st][0], color: ST[r.st][1], bold: true });
+      cells.push({ t: fa(r.tin) }, { t: fa(r.tout) });
+      if (g2) cells.push({ t: shift2(r) });
+      if (guestNotes) cells.push({ t: r.note || "", note: true });
+      return { cells };
+    }));
   }
   const desc = $("pDesc").value.trim();
   if (desc) { if (y + 40 * S > BOTTOM) newPage(); text("توضیحات: " + desc, R, y + 14 * S, F(25), INK, "right"); y += 44 * S; }
