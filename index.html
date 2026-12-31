@@ -56,6 +56,10 @@
   .ent.fresh { animation: fl 1.2s; } @keyframes fl { from { background:#d9f2ee; } }
   .ehead { display:flex; align-items:center; gap:6px; }
   .ehead b { flex:1; }
+  .profile { margin-top:4px; overflow-wrap:anywhere; }
+  .profile p { margin:3px 0; font-size:14px; color:var(--mut); }
+  .profile summary { color:var(--pri); font-size:14px; }
+  .profile label { margin-top:6px; }
   .tag { font-size:12px; padding:0 8px; border-radius:10px; background:#eef2f5; color:var(--mut); white-space:nowrap; }
   .x { border:none; background:none; color:var(--abs); font-size:18px; padding:0 4px; }
   .st { display:flex; gap:4px; margin-top:6px; } .st button { flex:1; padding:4px; font-size:15px; }
@@ -147,11 +151,13 @@
   <button class="btn" id="final">✔️ ثبت نهایی</button>
 </div>
 
+<datalist id="responsibility-options"><option value="بدون مسئولیت خاص"></option></datalist>
 <script>
 (() => {   // own scope: the Bale SDK defines globals
 "use strict";
-let CIRCLES = [], MEMBERS = [], UNITS = [], LEADERS = [], GUESTS = [], PASS = "";
+let CIRCLES = [], MEMBERS = [], UNITS = [], LEADERS = [], GUESTS = [], GROUPS = [], PASS = "";
 const UNIT_SEP = "، ";   // several units = a joint program (same as Excel and the bot)       // decrypted from members.enc after the password
+const NO_GROUP = "بدون گروه", PLAIN_GROUP = "اعضای عادی", NO_RESP = "بدون مسئولیت خاص";
 const $ = (id) => document.getElementById(id);
 const W = window.Bale && window.Bale.WebApp;
 const STATUS = { pres: "حاضر", leave: "مرخصی", abs: "غایب" };
@@ -261,6 +267,43 @@ function entryRequiresAttendance(entry) {
   return state.type === "m" || (state.type === "x" && entry.obligation === "m");
 }
 
+function splitGroups(value) {
+  const key = g => g.replace(/[‌\s]+/g, " ").trim();
+  const canonical = new Map(GROUPS.map(g => [key(g), g]));
+  const names = String(value || "").split(/[،,]/).map(g => canonical.get(key(g)) || g.trim());
+  return Array.from(new Set(names.filter(g => g && g !== NO_GROUP)));
+}
+function entryProfile(entry) {
+  const member = !entry.guest && MEMBERS.find(([name]) => name === entry.name);
+  const defaultGroup = !entry.guest && entry.kind === "رسمی" ? PLAIN_GROUP : NO_GROUP;
+  const edits = entry.profileEdits || {};
+  return {
+    groups: edits.groups?.value || splitGroups(member?.[3]).join(UNIT_SEP) || defaultGroup,
+    responsibility: edits.responsibility?.value || member?.[4] || NO_RESP,
+    defaultGroup,
+    available: entry.guest || (member && member.length >= 5) || !!entry.profileEdits
+  };
+}
+function changeProfile(entry, field, value) {
+  const profile = entryProfile(entry);
+  const edits = entry.profileEdits || (entry.profileEdits = {});
+  const before = edits[field]?.before || profile[field];
+  if (value === before) delete edits[field];
+  else edits[field] = { before, value };
+  if (!Object.keys(edits).length) delete entry.profileEdits;
+}
+function profileMarkup(entry, profile, i) {
+  if (!profile.available) return "";
+  const selected = splitGroups(profile.groups);
+  const options = [...new Set([...GROUPS, ...selected, ...(profile.defaultGroup === PLAIN_GROUP ? [PLAIN_GROUP] : [])])];
+  return `<details class="profile"${entry.profileOpen ? " open" : ""}>
+    <summary>گروه و مسئولیت</summary>
+    <div class="chips">${options.map(g => `<button type="button" class="${selected.includes(g) ? "on" : ""}" aria-pressed="${selected.includes(g)}" data-group="${esc(g)}">${esc(g)}</button>`).join("")}</div>
+    <label for="responsibility-${i}">مسئولیت</label>
+    <input id="responsibility-${i}" data-responsibility maxlength="120" list="responsibility-options" placeholder="${NO_RESP}" value="${esc(profile.responsibility === NO_RESP ? "" : profile.responsibility)}">
+    <p>${entry.guest ? "برای همین برنامه ذخیره می‌شود." : "برای ثبت تغییر در فهرست اعضا، CSV برنامه را به ربات بفرستید."}</p></details>`;
+}
+
 function render() {
   const start = $("pStart").value, end = $("pEnd").value;
   const box = $("entries"); box.innerHTML = "";
@@ -272,8 +315,11 @@ function render() {
     d.className = "ent" + (e.guest ? " guest" : "") + (leave ? " leave" : "") + (e.fresh ? " fresh" : "");
     e.fresh = false;
     const tag = e.guest ? "مهمان" : circName(e.c, e.name).replace("حلقه ", "") + (e.kind && e.kind !== "رسمی" ? " · " + e.kind : "");
+    const profile = entryProfile(e);
     let h = `<div class="ehead"><b>${esc(e.name)}</b><span class="tag"${e.guest ? ' style="color:var(--guest)"' : ""}>${esc(tag)}</span>
       <button class="x" data-a="del" title="حذف">✖</button></div>`;
+    if (profile.available) h += `<div class="profile" data-profile-label><p>گروه: ${esc(profile.groups)} · مسئولیت: ${esc(profile.responsibility)}</p></div>`;
+    h += profileMarkup(e, profile, i);
     if (state.type === "x" || e.guest) h += `<div class="st"><button class="${entryMand ? "on" : ""}" data-a="mandatory">اجباری</button><button class="${!entryMand ? "on" : ""}" data-a="optional">اختیاری</button></div>`;
     if (entryMand) h += `<div class="st"><button class="pres${e.st === "pres" ? " on" : ""}" data-a="pres">حاضر</button>
       <button class="leave${e.st === "leave" ? " on" : ""}" data-a="leave">مرخصی</button>
@@ -308,7 +354,31 @@ function render() {
       else if (a === "note") { e.noteOpen = true; render(); const n = box.children[i].querySelector("[data-t=note]"); if (n) n.focus(); return; }
       render();
     };
-    d.querySelectorAll("input").forEach((inp) => inp.onchange = () => {
+    const profileDetails = d.querySelector("details.profile");
+    if (profileDetails) {
+      profileDetails.ontoggle = () => { e.profileOpen = profileDetails.open; };
+      const refreshLabel = () => {
+        const current = entryProfile(e);
+        const label = `گروه: ${current.groups} · مسئولیت: ${current.responsibility}`;
+        d.querySelector("[data-profile-label] p").textContent = label;
+      };
+      profileDetails.querySelectorAll("[data-group]").forEach(button => button.onclick = () => {
+        const current = entryProfile(e);
+        const selection = splitGroups(current.groups);
+        const group = button.dataset.group;
+        const next = selection.includes(group) ? selection.filter(g => g !== group)
+          : group === PLAIN_GROUP ? [group] : selection.filter(g => g !== PLAIN_GROUP).concat(group);
+        changeProfile(e, "groups", next.join(UNIT_SEP) || current.defaultGroup);
+        e.profileOpen = true;
+        render();
+      });
+      const responsibility = profileDetails.querySelector("[data-responsibility]");
+      responsibility.oninput = () => {
+        changeProfile(e, "responsibility", responsibility.value.trim() || NO_RESP);
+        refreshLabel();
+      };
+    }
+    d.querySelectorAll("input[data-t]").forEach((inp) => inp.onchange = () => {
       const t = inp.dataset.t; e[t] = t === "note" ? inp.value.trim() : inp.value;
       if (!e.guest && !LEADERS.includes(e.name) && ((t === "tin" && inp.value === start) || (t === "tout" && inp.value === end))) e[t] = "";   // = program time
       if (t !== "note") {   // a time equal to the automatic one is not stored, and the automatic times update at once
@@ -389,15 +459,28 @@ function counts() {
 
 // CSV in exactly the bot's format, so Excel's «ورود از بله» imports it with the preview
 const CSV_HEADER = ["id", "program", "unit", "date", "start", "end", "ptype", "circle", "desc",
-  "name", "pcircle", "mtype", "status", "in1", "out1", "in2", "out2", "note", "saved_at", "auto_late", "late", "obligation", "guest_required"];
+  "name", "pcircle", "mtype", "status", "in1", "out1", "in2", "out2", "note", "saved_at", "auto_late", "late", "obligation", "guest_required",
+  "profile_groups", "profile_responsibility", "previous_groups", "previous_responsibility"];
 function csvText() {
   const { rows, guests } = rowsForOutput(), now = new Date(Date.now() + 210 * 60 * 1000), p2 = (v) => String(v).padStart(2, "0");
   const saved = `${now.getUTCFullYear()}-${p2(now.getUTCMonth() + 1)}-${p2(now.getUTCDate())} ${p2(now.getUTCHours())}:${p2(now.getUTCMinutes())}:${p2(now.getUTCSeconds())}`;
   const head = [state.id, $("pName").value.trim(), $("pUnit").value, en($("pDate").value.trim()), $("pStart").value, $("pEnd").value,
     state.type === "m" ? "اجباری" : state.type === "x" ? "ترکیبی" : "اختیاری", circleText(), $("pDesc").value.trim()];
-  const all = rows.concat(guests).map((r) => head.concat([r.n, r.kind === "مهمان" ? "" : circName(r.c, r.n), r.kind, STATUS[r.st], r.tin, r.tout, r.tin2, r.tout2, r.note, saved,
-    state.autoLate === false ? "خیر" : "بله", r.late ? "بله" : "", r.obligation || (state.type === "m" ? "اجباری" : "اختیاری"), r.required ? "بله" : ""]));
-  if (!all.length) all.push(head.concat(["", "", "", "", "", "", "", "", "", saved, state.autoLate === false ? "خیر" : "بله", "", "", ""]));
+  const entries = new Map(state.entries.map(e => [e.name, e]));
+  const all = rows.concat(guests).map((r) => {
+    const entry = entries.get(r.n) || { name: r.n, kind: r.kind };
+    const profile = entryProfile(entry), edits = entry.profileEdits || {};
+    return head.concat([r.n, r.kind === "مهمان" ? "" : circName(r.c, r.n), r.kind, STATUS[r.st], r.tin, r.tout, r.tin2, r.tout2, r.note, saved,
+      state.autoLate === false ? "خیر" : "بله", r.late ? "بله" : "", r.obligation || (state.type === "m" ? "اجباری" : "اختیاری"), r.required ? "بله" : "",
+      profile.available ? profile.groups : "", profile.available ? profile.responsibility : "",
+      entry.guest ? "" : edits.groups?.before || "", entry.guest ? "" : edits.responsibility?.before || ""]);
+  });
+  if (!all.length) {
+    const empty = head.concat(Array(CSV_HEADER.length - head.length).fill(""));
+    empty[18] = saved;
+    empty[19] = state.autoLate === false ? "خیر" : "بله";
+    all.push(empty);
+  }
   const q = (v) => /[",\n\r]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
   return [CSV_HEADER].concat(all).map((r) => r.map(q).join(",")).join("\r\n") + "\r\n";
 }
@@ -513,6 +596,8 @@ function fromSent(p) {
       obligation: (guest ? requiredGuest : row[10] === "اجباری") ? "m" : "o",
       tin: i1 || "", tout: o1 || "", two: !!(i2 || o2), tin2: i2 || "", tout2: o2 || "", note: note || "",
       late: st.autoLate ? false : wasLate };
+    if (guest && row[12]) changeProfile(e, "groups", row[12]);
+    if (guest && row[13]) changeProfile(e, "responsibility", row[13]);
     if ((!guest || requiredGuest) && !LEADERS.includes(n)) { if (e.tin === p.start) e.tin = ""; if (e.tout === p.end) e.tout = ""; }
     (guest ? gst : mem).push(e);
   });
@@ -787,6 +872,7 @@ const PWKEY = "qaem_pw_v1";
 async function unlock(pw) {
   const data = JSON.parse(new TextDecoder().decode(await decryptFile("members.enc", pw)));
   PASS = pw; CIRCLES = data.circles; MEMBERS = data.members; LEADERS = data.leaders || []; GUESTS = data.guests || [];
+  GROUPS = data.groups || [];
   try { localStorage.setItem(PWKEY, pw); } catch (e) {}
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then((r) => log("persistent storage: " + r), () => {}); } catch (e) {}
   fillLists(data.units);
